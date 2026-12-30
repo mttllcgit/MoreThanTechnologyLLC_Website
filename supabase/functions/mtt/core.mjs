@@ -7,7 +7,7 @@ export const modules={
  billing:['Invoices','Orders','Quotes','Agreements','Documents','Messages']
 }
 export const published=['Articles','Testimonials','Portfolio','Pages']
-export const all=[...new Set([...Object.values(modules).flat(),'Catalog','Users','Integrations','Audit'])]
+export const all=[...new Set([...Object.values(modules).flat(),'Catalog','Companies','Users','Integrations','Audit'])]
 modules.owner=all;modules.admin=all.filter(x=>x!=='Users');modules.auditor=all.filter(x=>!['Users','Integrations'].includes(x))
 modules.manager=[...new Set([...modules.client,...modules.billing,'Security','Backups'])]
 export const customer=r=>['client','manager','billing'].includes(r)

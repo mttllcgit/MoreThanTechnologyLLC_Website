@@ -1,5 +1,5 @@
 'use strict'
-const $=s=>document.querySelector(s), main=$('main'),cfg=window.MTT,live=cfg.url&&cfg.publishableKey
+const $=s=>document.querySelector(s), main=$('main'),cfg=window.MTT,live=cfg.url&&cfg.publishableKey&&(cfg.hosts||[]).includes(location.origin),intake=live&&cfg.turnstileSiteKey
 const h=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const money=n=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(n/100)
 let token='',me,products=[],category='All',term='',offset=0,kind='',timer
@@ -50,20 +50,20 @@ const query=new URLSearchParams(location.search)
 async function request(){
  const types={contact:['Contact us','What can we help with?'],assessment:['Free technology assessment','Number of people and locations','Which systems need attention?'],quote:['Request a quote','Project scope','Target date and budget'],appointment:['Book a consultation','Preferred time and time zone','Topic'],managed:['Managed IT','Number of users, computers and servers','Locations and current provider'],security:['Cybersecurity assessment','Business size and industry','Main security concern'],web:['Web design','Current website or business name','Booking, store or portal needs'],cctv:['CCTV site survey','Property type and camera count','Indoor or outdoor coverage'],integration:['Systems Integration & Entertainment','Rooms and audio or video needs','Doorbells and existing equipment'],comfort:['Comfort consultation','Lighting, shades, thermostats or fans','Number of rooms'],training:['Training registration','Course and number of seats','Preferred date'],feedback:['Customer feedback','Service received'],testimonial:['Submit a testimonial','Display name'],jobs:['Employment inquiry','Role of interest','Professional profile URL'],newsletter:['Newsletter signup','Topics of interest'],store:['Store quote','Delivery city and ZIP code','Requested date']}
  const service=query.get('service'),selected=query.get('form')||service||'contact'
- main.innerHTML=`<div class="wrap split"><div><small>More Than Technology</small><h1>Tell us what<br>you need.</h1><p>Have an active service issue? <a href="portal.html">Sign in to open a ticket</a>.</p><p class="muted">Do not include passwords, payment details, patient information or private documents. We use these details to respond to your request.</p>${cfg.bookingUrl?.startsWith('https://cal.com/')?'<p><a href="'+h(cfg.bookingUrl)+'">Choose a time on Cal.com ↗</a></p>':''}</div><div>${notice}<form><label>Request type<select name="form">${Object.entries(types).map(([v,[t]])=>`<option value="${v}" ${selected===v?'selected':''}>${t}</option>`).join('')}</select></label>${field('Full name','name')}${field('Email','email','','email')}${field('Organization (optional)','company','','text',false)}${field('Phone (optional)','phone','','tel',false)}<div id="specific"></div><input class="trap" autocomplete="off" tabindex="-1" name="website" aria-hidden="true"><label><input type="checkbox" required name="consent">I agree to be contacted about this request or the newsletter I selected.</label><div id="captcha"></div>${btn(live?'Submit request →':'Prepare email →')}</form></div></div>`
+ main.innerHTML=`<div class="wrap split"><div><small>More Than Technology</small><h1>Tell us what<br>you need.</h1><p>Have an active service issue? <a href="portal.html">Sign in to open a ticket</a>.</p><p class="muted">Do not include passwords, payment details, patient information or private documents. We use these details to respond to your request.</p>${cfg.bookingUrl?.startsWith('https://cal.com/')?'<p><a href="'+h(cfg.bookingUrl)+'">Choose a time on Cal.com ↗</a></p>':''}</div><div>${notice}<form><label>Request type<select name="form">${Object.entries(types).map(([v,[t]])=>`<option value="${v}" ${selected===v?'selected':''}>${t}</option>`).join('')}</select></label>${field('Full name','name')}${field('Email','email','','email')}${field('Organization (optional)','company','','text',false)}${field('Phone (optional)','phone','','tel',false)}<div id="specific"></div><input class="trap" autocomplete="off" tabindex="-1" name="website" aria-hidden="true"><label><input type="checkbox" required name="consent">I agree to be contacted about this request or the newsletter I selected.</label><div id="captcha"></div>${btn(intake?'Submit request →':'Prepare email →')}</form></div></div>`
  const f=$('form')
  async function fields(){
  const k=f.elements.form.value,[,label,extra]=types[k]
- if(k==='store')await catalog()
+ if(k==='store'&&!products.length)await catalog()
  $('#specific').innerHTML=field(label,'topic',k==='contact'?service||'':'','text',k!=='newsletter')+(extra?field(extra,'extra'): '')+(k==='newsletter'?'':area('details',k==='store'?linesText():''))
  }
  f.elements.form.onchange=fields;await fields()
- if(live&&!cfg.turnstileSiteKey){f.remove();msg('Form verification is offline. Use the email address below.');return}
+
  if(live&&cfg.turnstileSiteKey){const s=document.createElement('script');s.src='https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';s.onload=()=>window.turnstile.render('#captcha',{sitekey:cfg.turnstileSiteKey,action:'inquiry',size:'flexible'});document.head.append(s)}
- if(!live)$('#notice').textContent='Preview only. This opens a draft in your email app. Review it and press Send there.'
+ if(!intake)$('#notice').textContent='Online intake is awaiting verification setup. This opens a draft in your email app. Review it and press Send there.'
  f.onsubmit=run(async()=>{
  const b=formData(f)
- if(!live){location.href='mailto:info@morethantechnologyllc.com?subject='+encodeURIComponent(types[b.form][0])+'&body='+encodeURIComponent([b.name,b.company,b.phone,b.email,b.topic,b.extra,b.details].join('\n'));return}
+ if(!intake){location.href='mailto:info@morethantechnologyllc.com?subject='+encodeURIComponent(types[b.form][0])+'&body='+encodeURIComponent([b.name,b.company,b.phone,b.email,b.topic,b.extra,b.details].join('\n'));return}
  try{const r=await api('submit',{...b,consent:true,captcha:b['cf-turnstile-response']});f.remove();msg('Request received. Reference '+r.reference+(r.sent?'. Confirmation sent.':'. Save this number. Confirmation email is pending.'))}finally{if(f.isConnected)window.turnstile?.reset()}
  })
 }
@@ -83,6 +83,7 @@ async function portal(){
  if(location.hash)history.replaceState(null,'',location.pathname+location.search)
  main.innerHTML=`<div class="wrap split"><div><small>Client &amp; staff access</small><h1>Secure workspace</h1><p>Sign in with your invited email and an authenticator app. Access is limited to your assigned organization and services.</p><p><a href="request.html">Request access or account recovery</a></p></div><div id="login">${notice}</div></div>`
  if(!live){$('#notice').textContent='Sign-in is disabled in this preview. No credentials are collected.';return}
+ window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()})
  function screen(content,fn){$('#login').innerHTML=notice+'<form>'+content+'</form>'; $('form').onsubmit=run(fn)}
  function activity(){clearTimeout(timer);timer=setTimeout(logout,15*60000)}
  for(const ev of ['keydown','pointerdown'])document.addEventListener(ev,activity)
@@ -104,6 +105,7 @@ async function portal(){
  })
  }
  function checkToken(){if(!token)throw Error('Sign in again.')}
+ if(fragment.has('error'))return msg('This invitation is invalid or expired. Contact your administrator.')
  if(fragment.get('type')==='invite'&&fragment.get('access_token')){
  token=fragment.get('access_token')
  screen('<h3>Activate your invitation</h3><label>Choose a password<input name="password" type="password" minlength="14" autocomplete="new-password" required></label>'+btn('Set password'),async e=>{await auth('user',formData(e.target),'PUT');await second()})
@@ -112,6 +114,7 @@ async function portal(){
 const pub=['Pages','Articles','Testimonials','Portfolio']
 function editor(k,r){
  const d=r?.data||{}
+ if(k==='Companies')return field('Organization name','name','','text',true,150)
  if(k==='Catalog')return field('SKU','sku',d.sku)+field('Name','name',d.name)+field('Category','category',d.category)+area('description',d.description,'Description',450)+field('Options, comma separated','variants',d.variants?.join(',')||'','text',false,250)+field('USD cents · 0 for quote only','cents',d.cents??0,'number')+`<label><input name="published" type="checkbox" ${d.published?'checked':''}>List in store</label><label><input name="shipping" type="checkbox" ${d.shipping?'checked':''}>US shipping required</label>`
  if(k==='Users')return '<p>Invite through Supabase Auth first. Assign existing IDs only. Staff roles grant organization-wide administrative access across clients.</p>'+field('Auth user UUID','id',r?.uid)+field('Organization UUID','org',r?.org)+'<label>Role<select name="role">'+opts(['client','manager','billing','tech','sales','finance','editor','auditor','admin'],r?.role)+'</select></label>'+field('Syncro customer number','syncro',r?.syncro_id||'','number',false)+`<label><input type="checkbox" name="active" ${r?.active?'checked':''}>Active</label>`
  let inputs=''
@@ -122,7 +125,7 @@ function editor(k,r){
  return inputs
 }
 async function desk(){
- main.innerHTML=`<div class="wrap"><div class="toolbar"><h3 style="margin:0">Workspace · ${h(me.role)}</h3>${btn('Sign out','logout')}</div>${notice}<div id="order"></div><div class="desk"><aside>${me.modules.map(m=>'<button>'+h(m)+'</button>').join('')}</aside><div id="work"></div></div></div>`
+ main.innerHTML=`<div class="wrap"><div class="toolbar"><h3 style="margin:0">Workspace · ${h(me.role)}</h3>${btn('Sign out','logout')}</div>${notice}<div id="order"></div><div class="desk"><aside>${['Overview',...me.modules].map(m=>'<button>'+h(m)+'</button>').join('')}</aside><div id="work"></div></div></div>`
  $('#logout').onclick=logout
  document.querySelectorAll('aside button').forEach(b=>b.onclick=run(()=>load(b.textContent,0)))
  if(query.get('checkout')&&me.modules.includes('Orders')){
@@ -132,31 +135,46 @@ async function desk(){
  $('#checkout').onclick=run(async()=>{const r=await api('checkout',{lines:basket()});if(new URL(r.url).origin==='https://checkout.stripe.com')location.assign(r.url)})
  }
  }
- await load((query.get('return')||query.get('checkout'))&&me.modules.includes('Orders')?'Orders':me.modules[0],0)
+ await load((query.get('return')||query.get('checkout'))&&me.modules.includes('Orders')?'Orders':'Overview',0)
 }
 async function load(k,n){
  kind=k;offset=n;msg('')
  document.querySelectorAll('aside button').forEach(b=>b.classList.toggle('active',b.textContent===k))
  const work=$('#work');work.innerHTML='<p>Loading…</p>'
+ if(k==='Overview'){
+  const totals=await api('overview')
+  if(kind!==k)return
+  const visible=me.modules.filter(m=>!['Users','Companies','Catalog','Audit','Integrations'].includes(m))
+  work.innerHTML='<small>'+h(me.staff?'Operations':'Client services')+'</small><h2>Overview</h2><p class="muted">Choose a module to see its records. Open counts include items awaiting a response or fulfillment.</p><div class="metrics">'+visible.map(m=>{
+   const r=totals.find(x=>x.module===m)
+   return '<button data-module="'+h(m)+'"><span>'+h(m)+'</span><strong>'+h(r?.total||0)+'</strong><span>'+h(r?.open_count||0)+' open ↗</span></button>'
+  }).join('')+'</div>'
+  work.querySelectorAll('[data-module]').forEach(b=>b.onclick=run(()=>load(b.dataset.module,0)))
+  return
+ }
  const rows=await api('list',{kind:k,offset:n})
  if(kind!==k||offset!==n)return
  const write=me.role!=='auditor'&&(me.staff||['Tickets','Messages','Appointments'].includes(k))
  function edit(r,i){
- const action=k==='Catalog'?'product':k==='Users'?'member':r?'edit':'create'
+ const action=k==='Companies'?'company':k==='Catalog'?'product':k==='Users'?'member':r?'edit':'create'
  return `<details><summary>${r?'Edit':'Add'} · ${h(k)}</summary><form data-action="${action}" data-index="${i}">${editor(k,r)}${btn('Save')}</form></details>`
  }
  const action=(a,t,i)=>`<button data-op="${a}" data-index="${i}">${t}</button>`
  work.innerHTML='<h2>'+h(k)+'</h2>'+(k==='Orders'?'<p>Amounts are in US cents. Payment status updates after verification. Check Stripe before shipping.</p>':'')+(k==='Integrations'?'<p>Tests check API access only. A successful test does not enable synchronization.</p>':'')+(write&&!['Orders','Audit','Integrations'].includes(k)?edit(null,-1):'')+(rows.map((r,i)=>{
  if(k==='Integrations')return '<div class="item"><b>'+h(r.name)+'</b> · '+(r.configured?'Secrets present '+action('test','Test connection',i):'Setup required')+'</div>'
  const d=r.data||r
- return '<div class="item"><strong>'+h(d.title||d.name||d.event||d.role||r.status||d.form||k)+'</strong><p class="muted">'+h(r.id||r.uid||r.sku)+(me.staff&&r.org?' · Organization '+h(r.org):'')+' · '+h(r.created||r.updated)+'</p>'+Object.entries(d).filter(([key])=>!['path','title','name','created','updated','stripe_id'].includes(key)).map(([key,v])=>'<p><b>'+h(key)+'</b> '+h(typeof v==='object'?JSON.stringify(v):v)+'</p>').join('')+
- (k==='Documents'?action('download','Download PDF',i):'')+(write&&me.staff&&k==='Orders'&&r.status==='paid'?action('fulfill','Mark fulfilled',i):'')+(write&&me.staff&&d.email? action('resend','Retry receipt',i):'')+(write&&me.staff&&k==='Tickets'&&r.uid&&!d.syncro?action('sync','Send to Syncro',i):'')+(write&&me.staff&&!['Orders','Audit'].includes(k)&&r.role!=='owner'?edit(r,i):'')+'</div>'
+ if(k==='Companies')return '<div class="item"><strong>'+h(r.name)+'</strong><p>Organization ID · '+h(r.id)+'</p></div>'
+ const thread=(d.replies||[]).map(x=>'<div class="reply"><b>'+h(x.by)+'</b> · '+h(new Date(x.at).toLocaleString())+'<p>'+h(x.message)+'</p></div>').join('')
+ const respond=write&&r.org&&['Tickets','Messages'].includes(k)&&!['Closed','Archived'].includes(d.status)?'<form data-action="reply" data-index="'+i+'">'+area('message','','Reply',1800)+btn('Send reply')+'</form>':''
+ const decision=['billing','manager'].includes(me.role)&&k==='Quotes'&&r.org&&d.status==='Waiting'&&d.title?action('Approved','Approve quote',i)+action('Declined','Decline quote',i):''
+ return '<div class="item"><strong>'+h(d.title||d.name||d.event||d.role||r.status||d.form||k)+'</strong><p class="muted">'+h(r.id||r.uid||r.sku)+(me.staff&&r.org?' · Organization '+h(r.org):'')+' · '+h(r.created||r.updated)+'</p>'+Object.entries(d).filter(([key])=>!['path','title','name','created','updated','replies','fingerprint'].includes(key)).map(([key,v])=>'<p><b>'+h(key)+'</b> '+h(typeof v==='object'?JSON.stringify(v):v)+'</p>').join('')+
+ thread+respond+decision+(k==='Documents'?action('download','Download PDF',i):'')+(write&&me.staff&&k==='Orders'&&r.status==='paid'?action('fulfill','Mark fulfilled',i):'')+(write&&me.staff&&d.email? action('resend','Retry receipt',i):'')+(write&&me.staff&&k==='Tickets'&&r.uid&&!d.syncro?action('sync','Send to Syncro',i):'')+(write&&me.staff&&!['Orders','Audit'].includes(k)&&r.role!=='owner'&&!['Approved','Declined'].includes(d.status)?edit(r,i):'')+'</div>'
  }).join('')||'<p>No records found.</p>')+'<div class="toolbar">'+(n?btn('Previous','prev'):'')+(rows.length===50?btn('Next','next'):'')+'</div>'
  if($('#prev'))$('#prev').onclick=run(()=>load(k,n-50))
  if($('#next'))$('#next').onclick=run(()=>load(k,n+50))
  work.querySelectorAll('form').forEach(f=>f.onsubmit=run(async()=>{
  const r=rows[f.dataset.index],data=formData(f)
- if(r?.id)data.id=r.id
+ if(r?.id){data.id=r.id;data.version=r.updated}
  if(k==='Users'){data.active=!!data.active;if(!confirm('Confirm access and role for this account?'))return}
  if(k==='Catalog'){data.shipping=!!data.shipping;data.published=!!data.published;data.cents=Number(data.cents)}
  if(data.upload){if(data.upload.size>5242880)throw Error('PDF exceeds 5 MB');data.file=await new Promise((res,rej)=>{const reader=new FileReader();reader.onload=()=>res(reader.result.split(',')[1]);reader.onerror=rej;reader.readAsDataURL(data.upload)});delete data.upload}
@@ -165,6 +183,10 @@ async function load(k,n){
  work.querySelectorAll('[data-op]').forEach(b=>b.onclick=run(async()=>{
  const r=rows[b.dataset.index],a=b.dataset.op
  if(['sync','fulfill','resend'].includes(a)&&!confirm(b.textContent+'?'))return
+ if(['Approved','Declined'].includes(a)){
+  if(!confirm(b.textContent+'? This records your decision.'))return
+  await api('decision',{kind:k,id:r.id,decision:a,version:r.updated});await load(k,n);msg('Decision recorded.');return
+ }
  const result=await api(a,{kind:k,id:r.id,name:r.name})
  if(a==='download'){if(new URL(result.url).origin===cfg.url)location.assign(result.url);return}
  await load(k,n);msg(a==='test'?'Provider responded successfully.':'Action completed.')

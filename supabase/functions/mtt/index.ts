@@ -3,8 +3,8 @@
 import {check, modules, published, customer, scope, cart, paid, submission} from './core.mjs'
 import Stripe from 'npm:stripe@18.5.0'
 const env=(k)=>Deno.env.get(k)||''
-const base=env('SUPABASE_URL'),key=env('SUPABASE_SERVICE_ROLE_KEY')
-const headers={apikey:key,Authorization:'Bearer '+key,'Content-Type':'application/json'}
+const base=env('SUPABASE_URL'),key=JSON.parse(env('SUPABASE_SECRET_KEYS')||'{}').default||env('SUPABASE_SERVICE_ROLE_KEY')
+const headers={apikey:key,...(key.startsWith('sb_secret_')?{}:{Authorization:'Bearer '+key}),'Content-Type':'application/json'}
 const valid=id=>typeof id==='string'&&/^[a-f\d]{8}(-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(id)
 const str=(s,n=180)=>{check(typeof s==='string'&&s.trim()&&s.length<=n,'Check field length');return s.trim()}
 async function fetchOK(url,options={}){
@@ -66,6 +66,11 @@ async function probe(name){
 const stripe=()=>{check(env('STRIPE_KEY').startsWith('sk_test_')||env('ALLOW_LIVE')==='yes','Test mode only');return new Stripe(str(env('STRIPE_KEY'),500))}
 async function webhook(req,raw){
  const e=await stripe().webhooks.constructEventAsync(raw,req.headers.get('stripe-signature')||'',str(env('STRIPE_WEBHOOK')),undefined,Stripe.createSubtleCryptoProvider())
+ if(e.type==='checkout.session.expired'){
+  const s=e.data.object
+  if(valid(s.metadata?.order))await db('orders?id=eq.'+s.metadata.order+'&stripe_id=eq.'+encodeURIComponent(s.id)+'&status=eq.pending',{status:'expired'},'PATCH')
+  return {}
+ }
  if(!['checkout.session.completed','checkout.session.async_payment_succeeded'].includes(e.type))return {}
  const s=e.data.object
  if(!valid(s.metadata?.order)||s.payment_status!=='paid')return {}
@@ -80,20 +85,23 @@ async function route(req,b,origin){
  if(a==='resources')return (await db('records?kind=in.('+published.join(',')+')&data->>status=eq.Published&order=created.desc&limit=80')).map(r=>({kind:r.kind,title:r.data.title,body:r.data.body}))
  if(a==='submit'){
   const row=submission(b)
+  check(env('TURNSTILE_SECRET'),'Verification unavailable')
   await limit('mail:'+row.data.email.toLowerCase(),5)
   await limit('ip:'+(req.headers.get('x-forwarded-for')||'').split(',').at(-1),50)
   const verify=await (await fetchOK('https://challenges.cloudflare.com/turnstile/v0/siteverify',{method:'POST',body:new URLSearchParams({secret:str(env('TURNSTILE_SECRET')),response:str(b.captcha,2048)})})).json()
   check(verify.success&&verify.action==='inquiry'&&verify.hostname===new URL(origin).hostname,'Verification failed')
   const unique=await hash(JSON.stringify({...row.data,consentAt:null}))
-  const [old]=await db('records?fingerprint=eq.'+unique+'&created=gt.'+encodeURIComponent(new Date(Date.now()-600000).toISOString())+'&limit=1')
-  if(old)return {reference:old.id,sent:false}
-  const [saved]=await db('records',{...row,fingerprint:unique})
+  const saved=await db('rpc/mtt_intake',{k:row.kind,payload:row.data,fp:unique})
+  if(saved.duplicate)return {reference:saved.id,sent:false}
   const sent=await notify(saved).catch(()=>false)
   await log(null,sent?'receipt.sent':'receipt.pending',saved.id)
   return {reference:saved.id,sent}
  }
  const u=await auth(req),staff=!customer(u.role),owner=u.role==='owner'
  if(a==='me'){await log(u.uid,'portal.open');return {role:u.role,modules:modules[u.role],staff}}
+ if(a==='overview'){
+  return db('rpc/mtt_summary',{member_uid:u.uid,kinds:modules[u.role]})
+ }
  if(a==='checkout'){
   check(modules[u.role].includes('Orders'))
   check(env('STORE_URL')===origin&&env('STRIPE_WEBHOOK'),'Checkout disabled')
@@ -108,13 +116,14 @@ async function route(req,b,origin){
   return {url:s.url}
  }
  check(typeof k==='string'&&modules[u.role].includes(k))
- const filter=scope(u,k,a!=='list'&&a!=='download')
+ const filter=scope(u,k,!['list','download','decision'].includes(a))
  if(a==='download')check(k==='Documents')
  if(a==='list')await log(u.uid,'view.'+k)
  const prefix='records?kind=eq.'+encodeURIComponent(k)+filter
  if(a==='list'){
   const offset=Number.isInteger(b.offset)&&b.offset>=0?b.offset:0
   const page='&limit=50&offset='+offset
+  if(k==='Companies')return db('companies?order=name'+page)
   if(k==='Users')return db('members?order=updated.desc'+page)
   if(k==='Audit')return db('audit?order=created.desc'+page)
   if(k==='Orders')return db('orders?select=id,items,subtotal,total,status,created'+(staff?',org,uid,stripe_id':'')+'&order=created.desc'+filter+page)
@@ -126,6 +135,10 @@ async function route(req,b,origin){
  if(k==='Integrations'&&a==='test'){
   check(Object.hasOwn(providers,b.name)&&providers[b.name].every(f=>env(f)))
   await probe(b.name);await log(u.uid,'test.ok',b.name);return {}
+ }
+ if(k==='Companies'&&a==='company'){
+  const [company]=await db('companies',{name:str(b.name,150)})
+  return {id:company.id}
  }
  if(k==='Users'&&owner&&a==='member'){
   check(valid(b.id)&&b.id!==u.uid&&valid(b.org)&&Object.hasOwn(modules,b.role)&&b.role!=='owner'&&typeof b.active==='boolean')
@@ -148,7 +161,7 @@ async function route(req,b,origin){
  if(k==='Orders'&&a==='fulfill'&&valid(b.id)){
   check((await db('orders?id=eq.'+b.id+'&status=eq.paid',{status:'fulfilled'},'PATCH')).length,'Only paid orders can be fulfilled');return {}
  }
- check(!['Orders','Integrations','Catalog','Users','Audit'].includes(k))
+ check(!['Orders','Integrations','Catalog','Companies','Users','Audit'].includes(k))
  if(a==='create'){
   if(!staff)await limit('create:'+u.uid,20)
   const data={title:str(b.title),body:str(b.body,4500),status:'New'}
@@ -172,8 +185,18 @@ async function route(req,b,origin){
   const r=await (await fetchOK(base+'/storage/v1/object/sign/mtt-docs/'+path,{method:'POST',headers,body:JSON.stringify({expiresIn:60})})).json()
   return {url:base+'/storage/v1'+r.signedURL+'&download=MTT.pdf'}
  }
- check(staff)
  const update=async data=>{check((await db(prefix+'&id=eq.'+b.id+'&updated=eq.'+encodeURIComponent(row.updated),{data,updated:new Date().toISOString()},'PATCH')).length,'Refresh before editing');return {}}
+ if(a==='reply'&&['Messages','Tickets'].includes(k)){
+  check(row.org && !['Archived','Closed'].includes(row.data.status))
+  const replies=row.data.replies||[]
+  check(replies.length<100,'Please start a new thread')
+  return update({...row.data,replies:[...replies,{by:staff?'MTT':'Client',at:new Date().toISOString(),message:str(b.message,1800)}]})
+ }
+ if(a==='decision'){
+  check(k==='Quotes'&&['billing','manager'].includes(u.role)&&row.org===u.org&&row.data.status==='Waiting'&&row.data.title&&['Approved','Declined'].includes(b.decision)&&b.version===row.updated)
+  return update({...row.data,status:b.decision,decidedBy:u.uid,decisionTime:new Date().toISOString()})
+ }
+ check(staff)
  if(a==='resend'&&row.data.email){check(await notify(row),'Email unavailable');return {}}
  if(a==='sync'&&k==='Tickets'&&row.uid&&!row.data.syncro){
   const [m]=await db('members?active=is.true&uid=eq.'+row.uid+'&org=eq.'+row.org)
@@ -181,19 +204,26 @@ async function route(req,b,origin){
   await update({...row.data,syncro:'Check Syncro before retrying'})
   const result=await (await fetchOK(endpoint('https://'+env('SYNCRO_HOST')+'/api/v1/tickets'),{method:'POST',headers:{Authorization:'Bearer '+env('SYNCRO_KEY'),'Content-Type':'application/json'},body:JSON.stringify({customer_id:m.syncro_id,subject:row.data.title+' ['+row.id+']',comments_attributes:[{subject:'Portal',body:row.data.body,hidden:true}]})})).json()
   check(result.ticket?.id)
-  await db(prefix+'&id=eq.'+b.id,{data:{...row.data,syncro:String(result.ticket.id)},updated:new Date().toISOString()},'PATCH');return {}
+  const [fresh]=await db(prefix+'&id=eq.'+b.id);check(fresh)
+  await db(prefix+'&id=eq.'+b.id+'&updated=eq.'+encodeURIComponent(fresh.updated),{data:{...fresh.data,syncro:String(result.ticket.id)},updated:new Date().toISOString()},'PATCH');return {}
  }
  if(a==='edit'){
+  check(!['Approved','Declined'].includes(row.data.status),'Please issue a new quote')
+  check(b.version===row.updated,'Refresh before editing')
   check((published.includes(k)?['Draft','Published','Archived']:['New','In progress','Waiting','Closed','Archived']).includes(b.status))
   return update({...row.data,status:b.status,...(row.data.title?{title:str(b.title),body:str(b.body,4500)}:{})})
  }
  check(false)
 }
 Deno.serve(async req=>{
- const origin=req.headers.get('origin')||'', allowed=!!origin&&env('ORIGINS').split(',').includes(origin)
+ const origin=req.headers.get('origin')||'', allowed=!!origin&&(env('ORIGINS')||'https://staging.morethantechnologyllc.com').split(',').includes(origin)
  const h={'Content-Type':'application/json','Cache-Control':'no-store','Vary':'Origin',...(allowed?{'Access-Control-Allow-Origin':origin,'Access-Control-Allow-Headers':'authorization,apikey,content-type','Access-Control-Allow-Methods':'POST,OPTIONS'}:{})}
  if(req.method==='OPTIONS')return new Response(null,{status:allowed?204:403,headers:h})
  try{
+  if(req.method==='GET'&&new URL(req.url).pathname.endsWith('/health')){
+   const rows=await db('products?select=sku&data->>published=eq.true&limit=1')
+   return Response.json({service:'MTT',ok:true,catalog:rows.length>0},{headers:h})
+  }
   check(req.method==='POST')
   const hook=new URL(req.url).pathname.endsWith('/stripe')
   check(hook||allowed)
