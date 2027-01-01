@@ -40,7 +40,7 @@ async function shop(){
  function bag(){
  const lines=basket();let total=0,canBuy=!!lines.length
  $('#bag').textContent='Bag ('+lines.reduce((n,l)=>n+l.qty,0)+')'
- $('#basket').innerHTML='<h2>Your bag</h2>'+lines.map((l,i)=>{const p=products.find(p=>p.sku===l.sku);total+=p.cents*l.qty;if(!p.cents)canBuy=false;return `<div class="item row"><strong>${h(p.name)} ${h(l.variant)}</strong><input aria-label="Quantity" type="number" min="1" max="99" value="${h(l.qty)}" data-qty="${i}">${p.cents?money(p.cents*l.qty):'Quote'}<button data-remove="${i}">Remove</button></div>`}).join('')+(lines.length?`<p>${canBuy?'Subtotal '+money(total)+' before shipping and taxes.':'Request a combined quote for your selections.'}</p><div class="toolbar"><a class="button" href="request.html?form=store">Request a quote →</a>${canBuy&&live?'<a class="outline" href="portal.html?checkout=yes">Sign in for secure checkout →</a>':''}</div>`:'<p>Your bag is empty. <a href="#catalog">Browse products</a></p>')
+ $('#basket').innerHTML='<h2>Your bag</h2>'+lines.map((l,i)=>{const p=products.find(p=>p.sku===l.sku);total+=p.cents*l.qty;if(!p.cents)canBuy=false;return `<div class="item row"><strong>${h(p.name)} ${h(l.variant)}</strong><input aria-label="Quantity" type="number" min="1" max="99" value="${h(l.qty)}" data-qty="${i}">${p.cents?money(p.cents*l.qty):'Quote'}<button data-remove="${i}">Remove</button></div>`}).join('')+(lines.length?`<p>${canBuy?'Subtotal '+money(total)+' before shipping and taxes.':'Request a combined quote for your selections.'}</p><div class="toolbar"><a class="button" href="request.html?form=store">Request a quote →</a>${canBuy&&live&&cfg.checkoutEnabled===true?'<a class="outline" href="portal.html?checkout=yes">Sign in for secure checkout →</a>':''}</div>`:'<p>Your bag is empty. <a href="#catalog">Browse products</a></p>')
  document.querySelectorAll('[data-remove]').forEach(b=>b.onclick=()=>{lines.splice(+b.dataset.remove,1);save(lines);bag()})
  document.querySelectorAll('[data-qty]').forEach(b=>b.onchange=()=>{lines[b.dataset.qty].qty=Math.min(99,Math.max(1,Math.floor(+b.value)||1));save(lines);bag()})
  }
@@ -128,7 +128,7 @@ async function desk(){
  main.innerHTML=`<div class="wrap"><div class="toolbar"><h3 style="margin:0">Workspace · ${h(me.role)}</h3>${btn('Sign out','logout')}</div>${notice}<div id="order"></div><div class="desk"><aside>${['Overview',...me.modules].map(m=>'<button>'+h(m)+'</button>').join('')}</aside><div id="work"></div></div></div>`
  $('#logout').onclick=logout
  document.querySelectorAll('aside button').forEach(b=>b.onclick=run(()=>load(b.textContent,0)))
- if(query.get('checkout')&&me.modules.includes('Orders')){
+ if(cfg.checkoutEnabled===true&&query.get('checkout')&&me.modules.includes('Orders')){
  await catalog()
  if(basket().length){
  $('#order').innerHTML='<div class="item"><h3>Confirm your bag</h3><p>'+h(linesText())+'</p>'+btn('Continue to Stripe','checkout')+' · <a href="shop.html#cart">Review prices</a></div>'
